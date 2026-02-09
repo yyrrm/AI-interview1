@@ -3,7 +3,11 @@
 import cv2
 import threading
 import queue
-import mediapipe as mp
+import tempfile
+import os
+
+# ✅ mediapipe 제거, py-feat로 얼굴 bbox만 사용
+from feat import Detector
 
 from modules.expression.emotion_recorg import emotion_detect
 from modules.expression.emotion_stabilizer import emo_stabilizer
@@ -15,11 +19,8 @@ from modules.camera.camera_manager import shared_frame_queue
 # 결과 → main.py
 expression_result_queue = queue.Queue(maxsize=5)
 
-# MediaPipe Face Detection
-mp_face_detection = mp.solutions.face_detection.FaceDetection(
-    model_selection=0,
-    min_detection_confidence=0.5
-)
+# ✅ py-feat Detector (얼굴 bbox만 뽑기 용도)
+pyfeat_detector = Detector()
 
 
 # =====================================================
@@ -38,21 +39,39 @@ def expression_worker(emotion_detector=None, padding=20):
         frame = shared_frame_queue.get()
 
         h, w, _ = frame.shape
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-        # 얼굴 탐지 (MediaPipe)
-        result = mp_face_detection.process(rgb)
 
         result_data = None
 
-        if result.detections:
-            det = result.detections[0]
-            bbox = det.location_data.relative_bounding_box
+        # =================================================
+        # ✅ py-feat로 얼굴 bbox 얻기
+        # =================================================
+        x1 = y1 = x2 = y2 = None
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="exp_", suffix=".jpg")
+            os.close(fd)
+            cv2.imwrite(tmp_path, frame)
 
-            x1 = int(bbox.xmin * w)
-            y1 = int(bbox.ymin * h)
-            x2 = int((bbox.xmin + bbox.width) * w)
-            y2 = int((bbox.ymin + bbox.height) * h)
+            fex = pyfeat_detector.detect(tmp_path, data_type="image")
+
+            if len(fex) > 0 and fex.faceboxes is not None and len(fex.faceboxes) > 0:
+                fb = fex.faceboxes.iloc[0]
+                x1 = int(fb["FaceRectX"])
+                y1 = int(fb["FaceRectY"])
+                x2 = int(fb["FaceRectX"] + fb["FaceRectWidth"])
+                y2 = int(fb["FaceRectY"] + fb["FaceRectHeight"])
+
+        except Exception as e:
+            print(f"❌ py-feat bbox error: {e}")
+
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except:
+                    pass
+
+        if x1 is not None and y1 is not None and x2 is not None and y2 is not None:
 
             # 패딩 적용 + 이미지 범위 체크
             x1 = max(0, x1 - padding)
@@ -63,7 +82,7 @@ def expression_worker(emotion_detector=None, padding=20):
             if x2 > x1 and y2 > y1:
                 crop = frame[y1:y2, x1:x2]
 
-                # 감정 분석이 파일 기반이므로 이미지 저장
+                # 감정 분석이 파일 기반이므로 이미지 저장 (원래 코드 유지)
                 cv2.imwrite("exp_tmp.jpg", crop)
 
                 emo_raw = None

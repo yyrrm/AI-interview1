@@ -1,5 +1,7 @@
 import cv2
 import mediapipe as mp
+
+print(mp.__version__)
 mp_face_mesh = mp.solutions.face_mesh
 face_mesh = mp_face_mesh.FaceMesh()
 mp_drawing = mp.solutions.drawing_utils
@@ -28,3 +30,4 @@ while cap.isOpened():
     break
 cap.release()
 cv2.destroyAllWindows()
+
